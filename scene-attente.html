@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Signal — Scène d'attente</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.pubnub.com/sdk/javascript/pubnub.9.9.0.min.js"></script>
+<style>
+  :root{
+    --ink:        #090c11;
+    --panel:      #10161f;
+    --panel-2:    #161f2b;
+    --phosphor:   #4dffb8;
+    --phosphor-dim:#1f6b52;
+    --amber:      #ffb454;
+    --signal-red: #ff4d6d;
+    --fog:        #7c8a99;
+    --fog-dim:    #45505c;
+  }
+
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;background:var(--ink);overflow:hidden;}
+  body{
+    font-family:'JetBrains Mono',monospace;
+    color:var(--fog);
+    -webkit-font-smoothing:antialiased;
+  }
+  h1,h2{margin:0;font-family:'Big Shoulders Display',sans-serif;}
+
+  @media (prefers-reduced-motion: reduce){
+    *{animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important;}
+  }
+
+  /* ---------- mode switching ---------- */
+  #control-panel{display:none;}
+  body.mode-control #overlay-scene{display:none;}
+  body.mode-control #control-panel{display:flex;}
+
+  /* =========================================================
+     OVERLAY  (à coller dans OBS comme Browser Source, ou en
+     fichier local)
+     ========================================================= */
+  #overlay-scene{
+    position:relative;
+    width:100vw; height:100vh;
+    background:
+      radial-gradient(ellipse at 50% 15%, #101a24 0%, var(--ink) 55%),
+      linear-gradient(180deg, var(--ink) 0%, #050708 100%);
+    overflow:hidden;
+  }
+
+  canvas#bg-canvas, canvas#fx-canvas{
+    position:absolute; inset:0; width:100%; height:100%; display:block;
+  }
+  canvas#fx-canvas{ pointer-events:none; }
+
+  .scanlines{
+    position:absolute; inset:0;
+    background:repeating-linear-gradient(0deg, rgba(255,255,255,0.035) 0px, rgba(255,255,255,0.035) 1px, transparent 2px, transparent 4px);
+    mix-blend-mode:overlay;
+    pointer-events:none;
+  }
+  .vignette{
+    position:absolute; inset:0;
+    box-shadow: inset 0 0 18vw 2vw rgba(0,0,0,0.75);
+    pointer-events:none;
+  }
+  #noise-overlay{
+    position:absolute; inset:0; opacity:0; pointer-events:none;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+    mix-blend-mode:overlay;
+  }
+
+  .hud{
+    position:absolute; inset:0; padding:2.2vw 2.6vw;
+    display:flex; justify-content:space-between; align-items:flex-start;
+    font-size:.85vw; letter-spacing:.12em; color:var(--fog);
+    pointer-events:none; z-index:5;
+  }
+  .hud span.accent{color:var(--phosphor);}
+  .hud .dot{
+    display:inline-block; width:.55vw; height:.55vw; border-radius:50%;
+    background:var(--phosphor-dim); margin-left:.5vw;
+    box-shadow:0 0 6px var(--phosphor-dim);
+    animation:blink 2.4s ease-in-out infinite;
+  }
+  .hud .dot.live{ background:var(--amber); box-shadow:0 0 10px var(--amber); animation:blink .5s ease-in-out infinite; }
+  .hud .dot.offline{ background:var(--signal-red); box-shadow:0 0 6px var(--signal-red); animation:none; }
+  @keyframes blink{ 0%,100%{opacity:1;} 50%{opacity:.25;} }
+
+  .scope-wrap{
+    position:absolute; left:0; right:0; top:38%;
+    height:14vh; z-index:3; pointer-events:none;
+    opacity:.75;
+  }
+
+  .titleblock{
+    position:absolute; left:0; right:0; top:50%;
+    transform:translateY(-38%);
+    text-align:center; z-index:6; pointer-events:none;
+  }
+  .eyebrow{
+    font-family:'JetBrains Mono',monospace; font-size:.95vw; letter-spacing:.35em;
+    color:var(--amber); margin-bottom:1.1vw; opacity:.85;
+  }
+  #main-title{
+    font-size:6.4vw; line-height:.92; font-weight:800; letter-spacing:.01em;
+    color:#eafff6;
+    text-shadow:0 0 18px rgba(77,255,184,.35), 0 0 60px rgba(77,255,184,.12);
+    animation:flicker 6s linear infinite;
+  }
+  @keyframes flicker{
+    0%,93%,100%{ opacity:1; }
+    94%{ opacity:.82; }
+    95%{ opacity:1; }
+    96%{ opacity:.9; }
+    97%{ opacity:1; }
+  }
+  .subtitle{
+    margin-top:1.4vw; font-size:1vw; letter-spacing:.08em; color:var(--fog);
+  }
+
+  #overlay-scene.glitching #main-title{
+    animation:none;
+    filter: drop-shadow(2px 0 var(--signal-red)) drop-shadow(-2px 0 var(--phosphor));
+  }
+  #overlay-scene.glitching #main-title{ animation:glitchshift .12s steps(2) infinite; }
+  @keyframes glitchshift{
+    0%{ transform:translate(0,0); }
+    50%{ transform:translate(-.4vw,.15vw); }
+    100%{ transform:translate(.3vw,-.1vw); }
+  }
+  #overlay-scene.glitching #noise-overlay{ opacity:.35; }
+
+  .shake{ animation:shakeit .55s ease; }
+  @keyframes shakeit{
+    0%,100%{ transform:translate(0,0); }
+    20%{ transform:translate(-.6vw,.3vw); }
+    40%{ transform:translate(.5vw,-.4vw); }
+    60%{ transform:translate(-.4vw,-.2vw); }
+    80%{ transform:translate(.3vw,.3vw); }
+  }
+  #flash{
+    position:absolute; inset:0; z-index:8; pointer-events:none;
+    background:radial-gradient(circle at 50% 55%, rgba(255,180,84,.9), rgba(255,180,84,0) 60%);
+    opacity:0;
+  }
+  #flash.on{ animation:flashpop .6s ease-out; }
+  @keyframes flashpop{
+    0%{ opacity:0; } 12%{ opacity:.85; } 100%{ opacity:0; }
+  }
+
+  .qr-frame{
+    position:absolute; right:2.6vw; bottom:2.4vw; z-index:6;
+    display:flex; align-items:center; gap:.9vw;
+    background:rgba(16,22,31,.55); border:1px solid rgba(124,138,153,.25);
+    padding:.8vw 1vw; border-radius:2px;
+    backdrop-filter:blur(2px);
+  }
+  .qr-frame .bracket{ position:absolute; width:.9vw; height:.9vw; border-color:var(--phosphor); opacity:.8;}
+  .qr-frame .tl{ top:-1px; left:-1px; border-top:2px solid var(--phosphor); border-left:2px solid var(--phosphor); }
+  .qr-frame .tr{ top:-1px; right:-1px; border-top:2px solid var(--phosphor); border-right:2px solid var(--phosphor); }
+  .qr-frame .bl{ bottom:-1px; left:-1px; border-bottom:2px solid var(--phosphor); border-left:2px solid var(--phosphor); }
+  .qr-frame .br{ bottom:-1px; right:-1px; border-bottom:2px solid var(--phosphor); border-right:2px solid var(--phosphor); }
+  #qrcode{ width:5.6vw; height:5.6vw; line-height:0; }
+  #qrcode img, #qrcode canvas{ width:100% !important; height:100% !important; display:block; }
+  .qr-label{ font-size:.72vw; letter-spacing:.1em; color:var(--phosphor); line-height:1.5; max-width:6.5vw; }
+
+  #pulse-heart-layer{ position:absolute; inset:0; z-index:7; pointer-events:none; overflow:hidden; }
+  .flyheart{
+    position:absolute; bottom:6vh; font-size:2.4vw; color:var(--signal-red);
+    text-shadow:0 0 12px rgba(255,77,109,.7);
+    animation:floatup 2.6s ease-out forwards;
+  }
+  @keyframes floatup{
+    0%{ transform:translateY(0) scale(.6); opacity:0; }
+    12%{ opacity:1; }
+    100%{ transform:translateY(-52vh) scale(1.15); opacity:0; }
+  }
+
+  /* =========================================================
+     PANNEAU DE CONTRÔLE  (page à héberger publiquement et à
+     partager avec les viewers)
+     ========================================================= */
+  #control-panel{
+    width:100vw; min-height:100vh; height:100%;
+    background:
+      radial-gradient(ellipse at 50% 0%, #101a24 0%, var(--ink) 60%);
+    flex-direction:column; align-items:center;
+    padding:7vh 6vw 5vh; overflow-y:auto;
+  }
+  .cp-eyebrow{ font-size:.78rem; letter-spacing:.3em; color:var(--amber); margin-bottom:.5rem; }
+  .cp-title{ font-size:2.1rem; color:#eafff6; text-align:center; line-height:1; margin-bottom:.6rem; }
+  .cp-sub{ font-size:.85rem; color:var(--fog); text-align:center; max-width:32rem; margin-bottom:1.2rem; line-height:1.5;}
+  .cp-sub b{ color:var(--phosphor); font-weight:600; }
+  .cp-status{ font-size:.72rem; letter-spacing:.1em; margin-bottom:2rem; color:var(--fog-dim); }
+  .cp-status.ok{ color:var(--phosphor); }
+  .cp-status.bad{ color:var(--signal-red); }
+
+  .cp-grid{
+    width:100%; max-width:30rem;
+    display:grid; grid-template-columns:1fr 1fr; gap:.9rem;
+  }
+  .cp-btn{
+    position:relative; overflow:hidden;
+    background:var(--panel); border:1px solid rgba(124,138,153,.25);
+    color:#eafff6; border-radius:6px; padding:1.3rem .8rem;
+    font-family:'JetBrains Mono',monospace; font-size:.85rem; letter-spacing:.06em;
+    display:flex; flex-direction:column; align-items:center; gap:.6rem;
+    cursor:pointer; -webkit-tap-highlight-color:transparent;
+    transition:transform .12s ease, border-color .2s ease, background .2s ease;
+  }
+  .cp-btn:active{ transform:scale(.96); }
+  .cp-btn .ic{ font-size:1.9rem; line-height:1; }
+  .cp-btn.c-phosphor{ border-color:rgba(77,255,184,.35); }
+  .cp-btn.c-phosphor .ic{ color:var(--phosphor); }
+  .cp-btn.c-amber{ border-color:rgba(255,180,84,.35); }
+  .cp-btn.c-amber .ic{ color:var(--amber); }
+  .cp-btn.c-red{ border-color:rgba(255,77,109,.35); }
+  .cp-btn.c-red .ic{ color:var(--signal-red); }
+  .cp-btn:not(:disabled):hover{ background:var(--panel-2); }
+  .cp-btn:disabled{ opacity:.4; cursor:default; }
+  .cp-btn .cd{
+    position:absolute; top:.5rem; right:.6rem; font-size:.7rem; color:var(--fog);
+  }
+
+  #toast{
+    position:fixed; left:50%; bottom:2.2rem; transform:translate(-50%,1rem);
+    background:var(--panel-2); border:1px solid rgba(77,255,184,.4);
+    color:var(--phosphor); padding:.7rem 1.2rem; border-radius:5px;
+    font-size:.8rem; letter-spacing:.06em;
+    opacity:0; pointer-events:none; transition:opacity .25s ease, transform .25s ease;
+    z-index:50;
+  }
+  #toast.show{ opacity:1; transform:translate(-50%,0); }
+  #toast.err{ border-color:rgba(255,77,109,.5); color:var(--signal-red); }
+
+  .cp-foot{ margin-top:2.6rem; font-size:.7rem; color:var(--fog-dim); text-align:center; max-width:28rem; line-height:1.6; }
+</style>
+</head>
+<body>
+
+<!-- ================= OVERLAY (OBS) ================= -->
+<div id="overlay-scene">
+  <canvas id="bg-canvas"></canvas>
+  <canvas id="fx-canvas"></canvas>
+  <div class="scanlines"></div>
+  <div id="noise-overlay"></div>
+  <div id="flash"></div>
+
+  <div class="hud">
+    <div>CANAL 07 · <span id="clock" class="accent">--:--:--</span></div>
+    <div>SIGNAL: <span id="signal-status" class="accent">STANDBY</span><span id="hud-dot" class="dot"></span></div>
+  </div>
+
+  <div class="scope-wrap"><canvas id="scope-canvas" style="width:100%;height:100%;display:block;"></canvas></div>
+
+  <div class="titleblock">
+    <div class="eyebrow">TRANSMISSION EN PAUSE</div>
+    <h1 id="main-title">LE SIGNAL REPREND<br>BIENTÔT</h1>
+    <div class="subtitle">Merci de patienter — le direct démarre sous peu</div>
+  </div>
+
+  <div class="qr-frame" id="qr-frame" style="display:none;">
+    <div class="bracket tl"></div><div class="bracket tr"></div><div class="bracket bl"></div><div class="bracket br"></div>
+    <div id="qrcode"></div>
+    <div class="qr-label">SCANNEZ POUR<br>ENVOYER UN SIGNAL</div>
+  </div>
+
+  <div id="pulse-heart-layer"></div>
+</div>
+
+<!-- ================= CONTROL PANEL (viewers) ================= -->
+<div id="control-panel">
+  <div class="cp-eyebrow">CANAL 07 · PANNEAU DE CONTRÔLE</div>
+  <h2 class="cp-title">ENVOYER UN SIGNAL</h2>
+  <div class="cp-sub">Chaque bouton déclenche un effet <b>en direct</b> sur l'écran d'attente du stream. Tout le monde le voit — utilisez-le bien.</div>
+  <div class="cp-status" id="cp-status">Connexion…</div>
+
+  <div class="cp-grid" id="cp-grid"></div>
+
+  <div class="cp-foot">Les effets sont visibles par tous les viewers connectés à l'écran d'attente. Un court délai (~1s) est normal.</div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* =========================================================
+     CONFIGURATION — à adapter avant de mettre en ligne
+     ========================================================= */
+
+  // 1) Canal partagé entre l'écran d'attente et le panneau de
+  //    contrôle. La valeur par défaut suffit pour un usage perso.
+  const PUBNUB_CHANNEL = 'wscene-canal7-k29fq3';
+
+  // 2) Clés PubNub. "demo"/"demo" fonctionnent sans inscription
+  //    mais sont PARTAGÉES par tout le monde sur Internet (usage
+  //    occasionnel uniquement, pas de garantie de fiabilité).
+  //    Pour un vrai stream régulier : créez un compte gratuit sur
+  //    pubnub.com (aucune carte bancaire requise), copiez vos clés
+  //    "Publish" et "Subscribe" depuis le Admin Portal, et
+  //    remplacez-les ci-dessous.
+  const PUBNUB_PUBLISH_KEY = 'demo';
+  const PUBNUB_SUBSCRIBE_KEY = 'demo';
+
+  // 3) Une fois ce même fichier hébergé quelque part accessible par
+  //    vos viewers (GitHub Pages, Netlify, etc.), collez ici l'URL
+  //    complète avec "?mode=control" à la fin. Sert uniquement à
+  //    générer le QR code affiché sur l'écran d'attente.
+  //    Laissez vide pour masquer le QR code.
+  const CONTROL_PANEL_URL = '';
+
+  /* ========================================================= */
+
+  const params = new URLSearchParams(location.search);
+  const mode = params.get('mode') === 'control' ? 'control' : 'overlay';
+  document.body.classList.add(mode === 'control' ? 'mode-control' : 'mode-overlay');
+
+  const EFFECTS = [
+    { type:'static',     label:'Interférence', icon:'▓', cls:'c-red' },
+    { type:'surge',      label:'Surtension',   icon:'⚡', cls:'c-amber' },
+    { type:'flare',      label:'Flare',        icon:'✦', cls:'c-phosphor' },
+    { type:'datastream', label:'Essaim',       icon:'☄', cls:'c-amber' },
+    { type:'pulse',      label:'Pulse',        icon:'♥', cls:'c-red' },
+    { type:'eruption',   label:'Éruption',     icon:'✺', cls:'c-phosphor' },
+  ];
+
+  let pubnub = null;
+  try{
+    pubnub = new PubNub({
+      publishKey: PUBNUB_PUBLISH_KEY,
+      subscribeKey: PUBNUB_SUBSCRIBE_KEY,
+      userId: mode + '-' + Math.random().toString(36).slice(2,10)
+    });
+  }catch(e){
+    console.error('PubNub init failed', e);
+  }
+
+  /* =========================================================
+     CONTROL PANEL
+     ========================================================= */
+  if (mode === 'control'){
+    const grid = document.getElementById('cp-grid');
+    const toast = document.getElementById('toast');
+    const statusEl = document.getElementById('cp-status');
+    let toastTimer = null;
+
+    if (pubnub){
+      statusEl.textContent = 'Connecté au canal';
+      statusEl.classList.add('ok');
+    } else {
+      statusEl.textContent = 'Connexion impossible — rechargez la page';
+      statusEl.classList.add('bad');
+    }
+
+    function showToast(msg, isErr){
+      toast.textContent = msg;
+      toast.classList.toggle('err', !!isErr);
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(()=>toast.classList.remove('show'), 1800);
+    }
+
+    EFFECTS.forEach(fx=>{
+      const btn = document.createElement('button');
+      btn.className = 'cp-btn ' + fx.cls;
+      btn.innerHTML = '<span class="ic">'+fx.icon+'</span><span>'+fx.label+'</span><span class="cd"></span>';
+      const cdEl = btn.querySelector('.cd');
+      if (!pubnub) btn.disabled = true;
+
+      btn.addEventListener('click', async ()=>{
+        if (!pubnub) return;
+        btn.disabled = true;
+        try{
+          await pubnub.publish({ channel: PUBNUB_CHANNEL, message: { type: fx.type } });
+          showToast('Signal envoyé ✓ — ' + fx.label);
+        }catch(e){
+          showToast('Échec de l\'envoi, réessayez', true);
+        }
+        let remaining = 2.5;
+        cdEl.textContent = remaining.toFixed(1)+'s';
+        const iv = setInterval(()=>{
+          remaining -= .1;
+          if (remaining <= 0){
+            clearInterval(iv);
+            cdEl.textContent = '';
+            btn.disabled = false;
+          } else {
+            cdEl.textContent = remaining.toFixed(1)+'s';
+          }
+        }, 100);
+      });
+
+      grid.appendChild(btn);
+    });
+
+    return; // rien d'autre à faire côté panneau de contrôle
+  }
+
+  /* =========================================================
+     OVERLAY  — animation d'attente + réception des effets
+     ========================================================= */
+
+  // horloge
+  const clockEl = document.getElementById('clock');
+  function tickClock(){
+    const d = new Date();
+    clockEl.textContent = [d.getHours(),d.getMinutes(),d.getSeconds()].map(n=>String(n).padStart(2,'0')).join(':');
+  }
+  tickClock(); setInterval(tickClock, 1000);
+
+  // QR code -> lien du panneau de contrôle (si configuré)
+  if (CONTROL_PANEL_URL){
+    const qrFrame = document.getElementById('qr-frame');
+    qrFrame.style.display = 'flex';
+    try{
+      new QRCode(document.getElementById('qrcode'), {
+        text: CONTROL_PANEL_URL, width:256, height:256,
+        colorDark:'#04110b', colorLight:'#eafff6',
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    }catch(e){ console.error('QR init failed', e); }
+  }
+
+  const scene = document.getElementById('overlay-scene');
+  const signalStatus = document.getElementById('signal-status');
+  const hudDot = document.getElementById('hud-dot');
+  const flashEl = document.getElementById('flash');
+  const heartLayer = document.getElementById('pulse-heart-layer');
+
+  if (!pubnub){
+    signalStatus.textContent = 'HORS LIGNE';
+    hudDot.classList.add('offline');
+  }
+
+  function pingStatus(label, ms){
+    signalStatus.textContent = label;
+    hudDot.classList.add('live');
+    clearTimeout(pingStatus._t);
+    pingStatus._t = setTimeout(()=>{
+      signalStatus.textContent = 'STANDBY';
+      hudDot.classList.remove('live');
+    }, ms || 1800);
+  }
+
+  /* ---- background canvas: dust motes + oscilloscope trail ---- */
+  const bgCanvas = document.getElementById('bg-canvas');
+  const bgCtx = bgCanvas.getContext('2d');
+  const scopeCanvas = document.getElementById('scope-canvas');
+  const scopeCtx = scopeCanvas.getContext('2d');
+  const fxCanvas = document.getElementById('fx-canvas');
+  const fxCtx = fxCanvas.getContext('2d');
+
+  function resize(){
+    [bgCanvas, fxCanvas].forEach(c=>{
+      c.width = window.innerWidth; c.height = window.innerHeight;
+    });
+    scopeCanvas.width = scopeCanvas.clientWidth;
+    scopeCanvas.height = scopeCanvas.clientHeight;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // particules d'ambiance
+  const dust = Array.from({length:70}, ()=>({
+    x: Math.random()*window.innerWidth,
+    y: Math.random()*window.innerHeight,
+    r: Math.random()*1.4+.3,
+    vy: -(Math.random()*.15+.03),
+    vx: (Math.random()-.5)*.06,
+    a: Math.random()*.4+.08
+  }));
+
+  let scopeAmp = 10;
+  let scopeAmpTarget = 10;
+  let t = 0;
+
+  function drawBg(){
+    bgCtx.clearRect(0,0,bgCanvas.width,bgCanvas.height);
+    bgCtx.fillStyle = 'rgba(77,255,184,0.55)';
+    dust.forEach(p=>{
+      p.x += p.vx; p.y += p.vy;
+      if (p.y < -5) { p.y = bgCanvas.height+5; p.x = Math.random()*bgCanvas.width; }
+      if (p.x < -5) p.x = bgCanvas.width+5;
+      if (p.x > bgCanvas.width+5) p.x = -5;
+      bgCtx.globalAlpha = p.a;
+      bgCtx.beginPath();
+      bgCtx.arc(p.x,p.y,p.r,0,Math.PI*2);
+      bgCtx.fill();
+    });
+    bgCtx.globalAlpha = 1;
+  }
+
+  function drawScope(){
+    const w = scopeCanvas.width, h = scopeCanvas.height;
+    scopeCtx.fillStyle = 'rgba(9,12,17,0.28)';
+    scopeCtx.fillRect(0,0,w,h);
+
+    scopeAmp += (scopeAmpTarget - scopeAmp) * 0.06;
+    scopeAmpTarget += (10 - scopeAmpTarget) * 0.01;
+
+    scopeCtx.beginPath();
+    scopeCtx.lineWidth = 1.6;
+    scopeCtx.strokeStyle = 'rgba(77,255,184,0.85)';
+    scopeCtx.shadowColor = 'rgba(77,255,184,0.8)';
+    scopeCtx.shadowBlur = 8;
+    const mid = h/2;
+    for (let x=0; x<=w; x+=4){
+      const n = Math.sin(x*0.02 + t*0.05) * scopeAmp
+              + Math.sin(x*0.055 - t*0.03) * (scopeAmp*0.35)
+              + (Math.random()-0.5) * 1.4;
+      const y = mid + n;
+      if (x===0) scopeCtx.moveTo(x,y); else scopeCtx.lineTo(x,y);
+    }
+    scopeCtx.stroke();
+    scopeCtx.shadowBlur = 0;
+  }
+
+  /* ---- fx particle system (flare / eruption / datastream) ---- */
+  let particles = [];
+  let streaks = [];
+
+  function spawnBurst(x,y,count,colors,speedMin,speedMax,life){
+    for(let i=0;i<count;i++){
+      const ang = Math.random()*Math.PI*2;
+      const spd = speedMin + Math.random()*(speedMax-speedMin);
+      particles.push({
+        x,y, vx:Math.cos(ang)*spd, vy:Math.sin(ang)*spd,
+        life: life, maxLife: life,
+        r: Math.random()*2.2+1,
+        color: colors[Math.floor(Math.random()*colors.length)]
+      });
+    }
+  }
+
+  function drawFx(){
+    fxCtx.clearRect(0,0,fxCanvas.width,fxCanvas.height);
+
+    particles = particles.filter(p=>p.life>0);
+    particles.forEach(p=>{
+      p.x += p.vx; p.y += p.vy;
+      p.vy += 0.02;
+      p.life -= 1;
+      const alpha = Math.max(p.life / p.maxLife, 0);
+      fxCtx.globalAlpha = alpha;
+      fxCtx.fillStyle = p.color;
+      fxCtx.beginPath();
+      fxCtx.arc(p.x,p.y,p.r,0,Math.PI*2);
+      fxCtx.fill();
+    });
+    fxCtx.globalAlpha = 1;
+
+    streaks = streaks.filter(s=>s.life>0);
+    streaks.forEach(s=>{
+      s.x += s.vx; s.y += s.vy; s.life -= 1;
+      const alpha = Math.max(s.life / s.maxLife, 0);
+      fxCtx.strokeStyle = s.color;
+      fxCtx.globalAlpha = alpha;
+      fxCtx.lineWidth = s.w;
+      fxCtx.beginPath();
+      fxCtx.moveTo(s.x, s.y);
+      fxCtx.lineTo(s.x - s.vx*4, s.y - s.vy*4);
+      fxCtx.stroke();
+    });
+    fxCtx.globalAlpha = 1;
+  }
+
+  function loop(){
+    t++;
+    drawBg();
+    drawScope();
+    drawFx();
+    requestAnimationFrame(loop);
+  }
+  loop();
+
+  /* ---------------- effect handlers ---------------- */
+  const PHOSPHOR = ['#4dffb8','#8affd0','#1f6b52'];
+  const AMBER = ['#ffb454','#ffd9a0','#c97e2c'];
+  const RED = ['#ff4d6d','#ff90a3'];
+
+  function fxStatic(){
+    pingStatus('INTERFÉRENCE', 1200);
+    scene.classList.add('glitching');
+    scopeAmpTarget = 46;
+    setTimeout(()=>scene.classList.remove('glitching'), 900);
+  }
+
+  function fxSurge(){
+    pingStatus('SURTENSION', 1200);
+    scopeAmpTarget = 60;
+    scene.classList.add('shake');
+    flashEl.classList.remove('on'); void flashEl.offsetWidth; flashEl.classList.add('on');
+    setTimeout(()=>scene.classList.remove('shake'), 600);
+  }
+
+  function fxFlare(){
+    pingStatus('FLARE REÇUE', 1800);
+    scopeAmpTarget = 34;
+    spawnBurst(fxCanvas.width/2, fxCanvas.height/2, 90, PHOSPHOR.concat(AMBER), 1.5, 6, 70);
+  }
+
+  function fxDatastream(){
+    pingStatus('ESSAIM DÉTECTÉ', 1800);
+    scopeAmpTarget = 30;
+    for(let i=0;i<14;i++){
+      setTimeout(()=>{
+        const fromLeft = Math.random() > 0.5;
+        const y = Math.random()*fxCanvas.height*0.6;
+        streaks.push({
+          x: fromLeft ? -20 : fxCanvas.width+20,
+          y: y,
+          vx: (fromLeft ? 1 : -1) * (9+Math.random()*6),
+          vy: 3+Math.random()*3,
+          w: 1.5+Math.random()*1.5,
+          life: 60, maxLife:60,
+          color: Math.random()>0.5 ? '#4dffb8' : '#ffb454'
+        });
+      }, i*90);
+    }
+  }
+
+  function fxPulse(){
+    pingStatus('PULSE ♥ REÇU', 2000);
+    scopeAmpTarget = 24;
+    const el = document.createElement('div');
+    el.className = 'flyheart';
+    el.textContent = '♥';
+    el.style.left = (30 + Math.random()*40) + '%';
+    heartLayer.appendChild(el);
+    setTimeout(()=>el.remove(), 2700);
+  }
+
+  function fxEruption(){
+    pingStatus('ÉRUPTION', 2400);
+    scopeAmpTarget = 55;
+    const bursts = 3;
+    for(let i=0;i<bursts;i++){
+      setTimeout(()=>{
+        const x = fxCanvas.width*(0.25+Math.random()*0.5);
+        const y = fxCanvas.height*(0.25+Math.random()*0.35);
+        spawnBurst(x,y, 70, PHOSPHOR.concat(AMBER,RED), 1.5, 5.5, 60);
+      }, i*350);
+    }
+  }
+
+  const HANDLERS = {
+    static: fxStatic, surge: fxSurge, flare: fxFlare,
+    datastream: fxDatastream, pulse: fxPulse, eruption: fxEruption
+  };
+
+  /* ---------------- réception temps réel des signaux viewers ---------------- */
+  if (pubnub){
+    pubnub.addListener({
+      message: function(evt){
+        try{
+          const type = evt && evt.message && evt.message.type;
+          const handler = HANDLERS[type];
+          if (handler) handler();
+        }catch(e){ /* payload inattendu, on ignore */ }
+      },
+      status: function(st){
+        // st.category peut valoir 'PNConnectedCategory', 'PNNetworkDownCategory', etc.
+        if (st && st.category === 'PNNetworkDownCategory'){
+          signalStatus.textContent = 'HORS LIGNE';
+          hudDot.classList.add('offline');
+        } else if (st && st.category === 'PNNetworkUpCategory'){
+          hudDot.classList.remove('offline');
+        }
+      }
+    });
+    pubnub.subscribe({ channels: [PUBNUB_CHANNEL] });
+  }
+
+})();
+</script>
+</body>
+</html>
